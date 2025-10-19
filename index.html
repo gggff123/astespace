@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🚀 Retro Dodge Arcade</title>
+  <style>
+    html, body { margin: 0; padding: 0; overflow: hidden; background: #000; font-family: 'Press Start 2P', cursive; }
+    @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+    canvas { display: block; background: url('bg_1_1.png') repeat; background-size: cover; }
+    #ui, #highscore { position: absolute; color: #0ff; text-shadow: 2px 2px #222; font-size: 14px; }
+    #ui { top: 10px; left: 10px; }
+    #highscore { top: 10px; right: 10px; }
+    #menu, #gameover {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      text-align: center; color: #fff; background: rgba(0,0,0,0.8); padding: 20px;
+      border: 2px solid #0ff; border-radius: 10px; box-shadow: 0 0 20px #0ff;
+    }
+    button {
+      margin-top: 20px; padding: 12px 20px; font-family: 'Press Start 2P', cursive;
+      background: #0ff; color: #000; border: none; cursor: pointer; font-size: 12px;
+    }
+    button:hover { background: #fff; }
+  </style>
+</head>
+<body>
+  <div id="ui">SCORE: 0</div>
+  <div id="highscore">HIGH SCORE: 0</div>
+
+  <div id="menu">
+    <h2>🚀 Retro Arcade</h2>
+    <p>⬅️ ➡️ Move | SPACE 🔫 | 💠 Collect Powerups</p>
+    <button onclick="startGame()">START</button>
+  </div>
+
+  <div id="gameover" style="display: none;">
+    <h2>💀 GAME OVER 💀</h2>
+    <p id="finalScore"></p>
+    <button onclick="restartGame()">RESTART</button>
+  </div>
+
+  <canvas id="gameCanvas"></canvas>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    const ui = document.getElementById("ui");
+    const highscoreText = document.getElementById("highscore");
+    const menu = document.getElementById("menu");
+    const gameOverScreen = document.getElementById("gameover");
+    const finalScoreText = document.getElementById("finalScore");
+
+    let highScore = localStorage.getItem("retroHighScore") || 0;
+    highscoreText.innerText = `HIGH SCORE: ${highScore}`;
+
+    // Sprites
+    const playerImg = new Image(); playerImg.src = "player.png";
+    const rockImg = new Image(); rockImg.src = "rock.png";
+    const enemyImg = new Image(); enemyImg.src = "alien2.png";
+    const bossImg = new Image(); bossImg.src = "https://opengameart.org/sites/default/files/threeformsPrev.png";
+    const bulletImg = new Image(); bulletImg.src = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQneWIIRDiHhqvmN0r0Ur7pIS40R0exCgsHjCK7A3FRc8W_PCvkeTmbMIxNr_F0eusniz0&usqp=CAU";
+    const shieldImg = new Image(); shieldImg.src = "https://opengameart.org/sites/default/files/styles/thumbnail/public/animated-shiled1_0.png";
+    const slowImg = new Image(); slowImg.src = "https://opengameart.org/sites/default/files/styles/thumbnail/public/achievements_preview_0.png";
+
+    // Sounds
+    const crashSound = new Audio("https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg");
+    const shootSound = new Audio("https://actions.google.com/sounds/v1/alarms/beep_short.ogg");
+    const powerupSound = new Audio("https://actions.google.com/sounds/v1/cartoon/slide_whistle_to_drum_hit.ogg");
+    const music = new Audio("https://files.catbox.moe/6v58d3.mp3");
+    music.loop = true; music.volume = 0.4;
+
+    // Game vars
+    const player = { x: canvas.width / 2, y: canvas.height - 100, w: 50, h: 50, speed: 10, shield: false };
+    let rocks = [];
+    let bullets = [];
+    let enemies = [];
+    let powerups = [];
+    let boss = null;
+    let score = 0;
+    let difficulty = 1;
+    let gameRunning = false;
+    let spawnInterval, scoreInterval, difficultyInterval, enemyInterval;
+
+    function spawnRock() {
+      rocks.push({
+        x: Math.random() * (canvas.width - 50),
+        y: -60,
+        w: 40, h: 40,
+        speed: 3 + Math.random() * difficulty
+      });
+    }
+
+    function spawnEnemy() {
+      enemies.push({
+        x: Math.random() * (canvas.width - 50),
+        y: -60, w: 50, h: 50, hp: 3, speed: 2 + Math.random() * difficulty
+      });
+    }
+
+    function spawnPowerup() {
+      const type = Math.random() > 0.5 ? "shield" : "slow";
+      powerups.push({
+        x: Math.random() * (canvas.width - 40),
+        y: -50, w: 40, h: 40, type: type, speed: 3
+      });
+    }
+
+    function spawnBoss() {
+      boss = { x: canvas.width / 2 - 100, y: 50, w: 200, h: 100, hp: 50 + difficulty * 10 };
+    }
+
+    function drawPlayer() { ctx.drawImage(playerImg, player.x, player.y, player.w, player.h); }
+    function drawRocks() { for (const r of rocks) ctx.drawImage(rockImg, r.x, r.y, r.w, r.h); }
+    function drawEnemies() { for (const e of enemies) ctx.drawImage(enemyImg, e.x, e.y, e.w, e.h); }
+    function drawPowerups() { for (const p of powerups) ctx.drawImage(p.type === "shield" ? shieldImg : slowImg, p.x, p.y, p.w, p.h); }
+    function drawBullets() { for (const b of bullets) ctx.drawImage(bulletImg, b.x, b.y, b.w, b.h); }
+    function drawBoss() { if (boss) ctx.drawImage(bossImg, boss.x, boss.y, boss.w, boss.h); }
+
+    function moveObjects() {
+      rocks.forEach(r => r.y += r.speed);
+      bullets.forEach(b => b.y -= b.speed);
+      enemies.forEach(e => e.y += e.speed);
+      powerups.forEach(p => p.y += p.speed);
+      bullets = bullets.filter(b => b.y > -20);
+      rocks = rocks.filter(r => r.y < canvas.height + 60);
+      enemies = enemies.filter(e => e.y < canvas.height + 60 && e.hp > 0);
+      powerups = powerups.filter(p => p.y < canvas.height + 60);
+    }
+
+    function shoot() {
+      bullets.push({ x: player.x + player.w/2 - 5, y: player.y, w: 10, h: 20, speed: 8 });
+      shootSound.play();
+    }
+
+    function checkCollisions() {
+      // Player vs rocks
+      for (const r of rocks) {
+        if (collision(player, r)) {
+          if (player.shield) { player.shield = false; r.y = canvas.height + 100; }
+          else { crashSound.play(); endGame(); }
+        }
+      }
+      // Player vs enemies
+      for (const e of enemies) {
+        if (collision(player, e)) {
+          if (player.shield) { player.shield = false; e.hp = 0; }
+          else { crashSound.play(); endGame(); }
+        }
+      }
+      // Player vs powerups
+      for (const p of powerups) {
+        if (collision(player, p)) {
+          if (p.type === "shield") { player.shield = true; }
+          else if (p.type === "slow") { slowDown(); }
+          p.y = canvas.height + 100;
+          powerupSound.play();
+        }
+      }
+      // Bullets vs enemies
+      for (const b of bullets) {
+        for (const e of enemies) {
+          if (collision(b, e)) { e.hp--; b.y = -100; if (e.hp <= 0) score += 5; }
+        }
+      }
+      // Bullets vs boss
+      if (boss) {
+        for (const b of bullets) {
+          if (collision(b, boss)) {
+            boss.hp--;
+            b.y = -100;
+            if (boss.hp <= 0) { boss = null; score += 50; }
+          }
+        }
+      }
+    }
+
+    function collision(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function slowDown() {
+      rocks.forEach(r => r.speed *= 0.5);
+      enemies.forEach(e => e.speed *= 0.5);
+    }
+
+    function endGame() {
+      gameRunning = false;
+      clearInterval(spawnInterval);
+      clearInterval(scoreInterval);
+      clearInterval(difficultyInterval);
+      clearInterval(enemyInterval);
+      music.pause();
+      finalScoreText.innerText = `YOUR SCORE: ${score}`;
+      gameOverScreen.style.display = "block";
+      if (score > highScore) {
+        highScore = score;
+        localStorage.setItem("retroHighScore", highScore);
+        highscoreText.innerText = `HIGH SCORE: ${highScore}`;
+      }
+    }
+
+    function updateScore() { score++; ui.innerText = `SCORE: ${score}`; }
+    function increaseDifficulty() {
+      difficulty += 0.3;
+      if (Math.random() < 0.3) spawnPowerup();
+      if (difficulty % 10 < 0.5) spawnBoss();
+    }
+
+    function loop() {
+      if (!gameRunning) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawPlayer(); drawRocks(); drawEnemies(); drawPowerups(); drawBullets(); drawBoss();
+      moveObjects();
+      checkCollisions();
+      requestAnimationFrame(loop);
+    }
+
+    function startGame() {
+      menu.style.display = "none";
+      gameOverScreen.style.display = "none";
+      rocks = []; bullets = []; enemies = []; powerups = []; boss = null;
+      score = 0; difficulty = 1; player.shield = false;
+      ui.innerText = "SCORE: 0";
+      gameRunning = true;
+      music.currentTime = 0; music.play();
+      spawnInterval = setInterval(spawnRock, 800);
+      enemyInterval = setInterval(spawnEnemy, 3000);
+      scoreInterval = setInterval(updateScore, 1000);
+      difficultyInterval = setInterval(increaseDifficulty, 5000);
+      loop();
+    }
+    function restartGame() { startGame(); }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" && player.x > 0) player.x -= player.speed;
+      if (e.key === "ArrowRight" && player.x < canvas.width - player.w) player.x += player.speed;
+      if (e.key === " " && gameRunning) shoot();
+    });
+    canvas.addEventListener("touchstart", (e) => {
+      const x = e.touches[0].clientX;
+      if (x < canvas.width / 2 && player.x > 0) player.x -= player.speed;
+      else if (x > canvas.width / 2 && player.x < canvas.width - player.w) player.x += player.speed;
+    });
+
+    window.addEventListener("resize", () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; });
+  </script>
+</body>
+</html>
